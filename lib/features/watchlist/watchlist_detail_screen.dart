@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:trading_app/features/watchlist/widgets/stock_picker_sheet.dart';
+import '../../core/app_theme.dart';
+import '../../core/formatters.dart';
 import '../../providers.dart';
+import '../../widgets/empty_state.dart';
 import '../ticket/ticket_screen.dart';
-import 'widgets/watchlist_stock_row.dart';
-import 'widgets/stock_picker_sheet.dart';
 
 class WatchlistDetailScreen extends ConsumerWidget {
   final String watchlistId;
@@ -12,54 +14,58 @@ class WatchlistDetailScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final watchlists = ref.watch(watchlistsProvider);
-    final watchlist = watchlists.firstWhere(
-      (w) => w.id == watchlistId,
-      orElse: () => throw StateError('Watchlist not found'),
-    );
+    final w = watchlists.firstWhere((w) => w.id == watchlistId);
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(watchlist.name),
+        title: Text(w.name),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.edit),
-            onPressed: () => _showRenameDialog(context, ref, watchlist.id, watchlist.name),
-          ),
-          IconButton(
-            icon: const Icon(Icons.delete),
-            onPressed: () => _confirmDelete(context, ref, watchlist.id, watchlist.name),
-          ),
           IconButton(
             icon: const Icon(Icons.add),
             onPressed: () => showModalBottomSheet(
               context: context,
-              isScrollControlled: true,
-              builder: (_) => StockPickerSheet(watchlistId: watchlist.id),
+              backgroundColor: AppColors.bgElevated,
+              shape: const RoundedRectangleBorder(
+                borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+              ),
+              builder: (_) => StockPickerSheet(watchlistId: w.id),
             ),
           ),
         ],
       ),
-      body: watchlist.symbols.isEmpty
-          ? const _EmptyState()
+      body: w.symbols.isEmpty
+          ? EmptyState(
+              icon: Icons.add_chart,
+              title: 'Watchlist is empty',
+              subtitle: 'Tap + to add stocks',
+              actionLabel: 'Add Stocks',
+              onAction: () => showModalBottomSheet(
+                context: context,
+                backgroundColor: AppColors.bgElevated,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                ),
+                builder: (_) => StockPickerSheet(watchlistId: w.id),
+              ),
+            )
           : ReorderableListView.builder(
-              itemCount: watchlist.symbols.length,
-              onReorder: (oldIndex, newIndex) {
-                ref
-                    .read(watchlistsProvider.notifier)
-                    .reorder(watchlist.id, oldIndex, newIndex);
-              },
-              itemBuilder: (context, index) {
-                final symbol = watchlist.symbols[index];
-                return WatchlistStockRow(
-                  key: ValueKey(symbol),   // 👈 SYMBOL as key, not index
-                  symbol: symbol,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              itemCount: w.symbols.length,
+              onReorder: (oldI, newI) => ref
+                  .read(watchlistsProvider.notifier)
+                  .reorder(w.id, oldI, newI),
+              itemBuilder: (context, i) {
+                final s = w.symbols[i];
+                return _WatchRow(
+                  key: ValueKey(s),
+                  symbol: s,
                   onRemove: () => ref
                       .read(watchlistsProvider.notifier)
-                      .removeStock(watchlist.id, symbol),
+                      .removeStock(w.id, s),
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => TicketScreen(prefillSymbol: symbol),
+                      builder: (_) => TicketScreen(prefillSymbol: s),
                     ),
                   ),
                 );
@@ -67,79 +73,92 @@ class WatchlistDetailScreen extends ConsumerWidget {
             ),
     );
   }
-
-  Future<void> _showRenameDialog(BuildContext context, WidgetRef ref,
-      String id, String currentName) async {
-    final controller = TextEditingController(text: currentName);
-    final result = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Rename watchlist'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Name'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel')),
-          TextButton(
-            onPressed: () {
-              final name = controller.text.trim();
-              if (name.isNotEmpty) Navigator.pop(ctx, name);
-            },
-            child: const Text('Save'),
-          ),
-        ],
-      ),
-    );
-    if (result != null) {
-      await ref.read(watchlistsProvider.notifier).rename(id, result);
-    }
-  }
-
-  Future<void> _confirmDelete(BuildContext context, WidgetRef ref,
-      String id, String name) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete watchlist?'),
-        content: Text('"$name" will be deleted.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel')),
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Delete',
-                  style: TextStyle(color: Colors.red))),
-        ],
-      ),
-    );
-    if (ok == true) {
-      await ref.read(watchlistsProvider.notifier).delete(id);
-      if (context.mounted) Navigator.pop(context);
-    }
-  }
 }
 
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+class _WatchRow extends ConsumerWidget {
+  final String symbol;
+  final VoidCallback onRemove, onTap;
+
+  const _WatchRow({
+    super.key,
+    required this.symbol,
+    required this.onRemove,
+    required this.onTap,
+  });
+
   @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.list_alt, size: 64, color: Colors.grey.shade400),
-          const SizedBox(height: 12),
-          const Text('No stocks in this watchlist',
-              style: TextStyle(fontSize: 16)),
-          const SizedBox(height: 4),
-          const Text('Tap + to add',
-              style: TextStyle(color: Colors.grey)),
-        ],
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tickAsync = ref.watch(tickProvider(symbol));
+    return Dismissible(
+      key: ValueKey('d_$symbol'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        color: AppColors.down,
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.only(right: 24),
+        child: const Icon(Icons.delete, color: Colors.white),
+      ),
+      onDismissed: (_) => onRemove(),
+      child: Material(
+        color: AppColors.bg,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 4,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        symbol,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      tickAsync.maybeWhen(
+                        data: (t) => Text(
+                          '${t.isUp ? '+' : ''}${t.change.toStringAsFixed(2)} '
+                          '(${Fmt.signedPercent(t.changePct)})',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: t.isUp ? AppColors.up : AppColors.down,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        orElse: () => const SizedBox(height: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                tickAsync.maybeWhen(
+                  data: (t) => Text(
+                    t.ltp.toStringAsFixed(2),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  orElse: () => const Text('—'),
+                ),
+                const SizedBox(width: 8),
+                IconButton(
+                  icon: const Icon(
+                    Icons.close,
+                    size: 18,
+                    color: AppColors.textMuted,
+                  ),
+                  onPressed: onRemove,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -154,118 +154,67 @@ class PortfolioNotifier extends StateNotifier<PortfolioState> {
           orders: repo.loadOrders(),
         ),
       );
-Future<void> placeOrder({
-  required String symbol,
-  required OrderSide side,
-  required Decimal qty,
-  required Decimal price,
-}) async {
-  if (qty <= Decimal.zero) throw Exception('Invalid quantity');
+  Future<void> placeOrder({
+    required String symbol,
+    required OrderSide side,
+    required Decimal qty,
+    required Decimal price,
+  }) async {
+    if (qty <= Decimal.zero) throw Exception('Invalid quantity');
 
-  final value = price * qty;
-  var wallet = state.wallet;
-  var holdings = [...state.holdings];
+    final value = price * qty;
+    var wallet = state.wallet;
+    var holdings = [...state.holdings];
 
-  if (side == OrderSide.buy) {
-    if (value > wallet) throw Exception('Insufficient balance');
-    wallet -= value;
+    if (side == OrderSide.buy) {
+      if (value > wallet) throw Exception('Insufficient balance');
+      wallet -= value;
 
-    final idx = holdings.indexWhere((h) => h.symbol == symbol);
-    if (idx == -1) {
-      holdings.add(Holding(symbol: symbol, qty: qty, avgCost: price));
+      final idx = holdings.indexWhere((h) => h.symbol == symbol);
+      if (idx == -1) {
+        holdings.add(Holding(symbol: symbol, qty: qty, avgCost: price));
+      } else {
+        final old = holdings[idx];
+        final newQty = old.qty + qty;
+        final newAvg = (((old.qty * old.avgCost) + (qty * price)) / newQty)
+            .toDecimal(scaleOnInfinitePrecision: 6);
+        holdings[idx] = Holding(symbol: symbol, qty: newQty, avgCost: newAvg);
+      }
     } else {
+      final idx = holdings.indexWhere((h) => h.symbol == symbol);
+      if (idx == -1 || holdings[idx].qty < qty) {
+        throw Exception('Insufficient holdings');
+      }
+      wallet += value;
       final old = holdings[idx];
-      final newQty = old.qty + qty;
-      final newAvg = (((old.qty * old.avgCost) + (qty * price)) / newQty)
-          .toDecimal(scaleOnInfinitePrecision: 6);
-      holdings[idx] = Holding(symbol: symbol, qty: newQty, avgCost: newAvg);
+      final newQty = old.qty - qty;
+      if (newQty == Decimal.zero) {
+        holdings.removeAt(idx);
+      } else {
+        holdings[idx] = Holding(
+          symbol: symbol,
+          qty: newQty,
+          avgCost: old.avgCost,
+        );
+      }
     }
-  } else {
-    final idx = holdings.indexWhere((h) => h.symbol == symbol);
-    if (idx == -1 || holdings[idx].qty < qty) {
-      throw Exception('Insufficient holdings');
-    }
-    wallet += value;
-    final old = holdings[idx];
-    final newQty = old.qty - qty;
-    if (newQty == Decimal.zero) {
-      holdings.removeAt(idx);
-    } else {
-      holdings[idx] = Holding(symbol: symbol, qty: newQty, avgCost: old.avgCost);
-    }
+
+    final order = OrderRecord(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      symbol: symbol,
+      side: side,
+      qty: qty,
+      price: price,
+      value: value,
+      timestamp: DateTime.now(),
+    );
+    final orders = [order, ...state.orders];
+
+    state = PortfolioState(wallet: wallet, holdings: holdings, orders: orders);
+    await repo.saveWallet(wallet);
+    await repo.saveHoldings(holdings);
+    await repo.saveOrders(orders);
   }
-
-  final order = OrderRecord(
-    id: DateTime.now().microsecondsSinceEpoch.toString(),
-    symbol: symbol, side: side, qty: qty, price: price,
-    value: value, timestamp: DateTime.now(),
-  );
-  final orders = [order, ...state.orders];
-
-  state = PortfolioState(wallet: wallet, holdings: holdings, orders: orders);
-  await repo.saveWallet(wallet);
-  await repo.saveHoldings(holdings);
-  await repo.saveOrders(orders);
-}
-  // Future<void> placeOrder({
-  //   required String symbol,
-  //   required OrderSide side,
-  //   required Decimal qty,
-  //   required Decimal price,
-  // }) async {
-  //   final value = (price * qty);
-  //   var wallet = state.wallet;
-  //   var holdings = [...state.holdings];
-
-  //   if (side == OrderSide.buy) {
-  //     if (value > wallet) throw Exception('Insufficient balance');
-  //     wallet -= value;
-
-  //     final idx = holdings.indexWhere((h) => h.symbol == symbol);
-  //     if (idx == -1) {
-  //       holdings.add(Holding(symbol: symbol, qty: qty, avgCost: price));
-  //     } else {
-  //       final old = holdings[idx];
-  //       final newQty = old.qty + qty;
-  //       final newAvg = (((old.qty * old.avgCost) + (qty * price)) / newQty)
-  //           .toDecimal(scaleOnInfinitePrecision: 6);
-  //       holdings[idx] = Holding(symbol: symbol, qty: newQty, avgCost: newAvg);
-  //     }
-  //   } else {
-  //     final idx = holdings.indexWhere((h) => h.symbol == symbol);
-  //     if (idx == -1 || holdings[idx].qty < qty) {
-  //       throw Exception('Insufficient holdings');
-  //     }
-  //     wallet += value;
-  //     final old = holdings[idx];
-  //     final newQty = old.qty - qty;
-  //     if (newQty == Decimal.zero) {
-  //       holdings.removeAt(idx);
-  //     } else {
-  //       holdings[idx] = Holding(
-  //         symbol: symbol,
-  //         qty: newQty,
-  //         avgCost: old.avgCost,
-  //       );
-  //     }
-  //   }
-
-  //   final order = OrderRecord(
-  //     id: DateTime.now().microsecondsSinceEpoch.toString(),
-  //     symbol: symbol,
-  //     side: side,
-  //     qty: qty,
-  //     price: price,
-  //     value: value,
-  //     timestamp: DateTime.now(),
-  //   );
-  //   final orders = [order, ...state.orders];
-
-  //   state = PortfolioState(wallet: wallet, holdings: holdings, orders: orders);
-  //   await repo.saveWallet(wallet);
-  //   await repo.saveHoldings(holdings);
-  //   await repo.saveOrders(orders);
-  // }
 }
 
 final portfolioProvider =

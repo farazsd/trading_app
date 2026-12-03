@@ -2,7 +2,9 @@ import 'package:decimal/decimal.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/app_theme.dart';
 import '../../core/constants.dart';
+import '../../core/formatters.dart';
 import '../../data/models/order.dart';
 import '../../providers.dart';
 import 'order_confirmation_screen.dart';
@@ -10,7 +12,6 @@ import 'order_confirmation_screen.dart';
 class TicketScreen extends ConsumerStatefulWidget {
   final String? prefillSymbol;
   const TicketScreen({super.key, this.prefillSymbol});
-
   @override
   ConsumerState<TicketScreen> createState() => _TicketScreenState();
 }
@@ -18,9 +19,7 @@ class TicketScreen extends ConsumerStatefulWidget {
 class _TicketScreenState extends ConsumerState<TicketScreen> {
   late String _symbol;
   OrderSide _side = OrderSide.buy;
-  final _qtyController = TextEditingController();
-  String? _error;
-  bool _submitting = false;
+  final _qty = TextEditingController();
 
   @override
   void initState() {
@@ -30,15 +29,14 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
 
   @override
   void dispose() {
-    _qtyController.dispose();
+    _qty.dispose();
     super.dispose();
   }
 
-  /// Parse quantity — only positive integers allowed
   Decimal? _parseQty() {
-    final text = _qtyController.text.trim();
-    if (text.isEmpty) return null;
-    final n = int.tryParse(text);
+    final t = _qty.text.trim();
+    if (t.isEmpty) return null;
+    final n = int.tryParse(t);
     if (n == null || n <= 0) return null;
     return Decimal.fromInt(n);
   }
@@ -49,228 +47,265 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
     final portfolio = ref.watch(portfolioProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Buy / Sell')),
-      body: SafeArea(
-        child: tickAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (e, _) => Center(child: Text('Price unavailable: $e')),
-          data: (tick) {
-            final ltp = tick.ltp;
-            final qty = _parseQty();
-            final orderValue =
-                qty == null ? Decimal.zero : (ltp * qty);
+      appBar: AppBar(title: const Text('Place Order')),
+      body: tickAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (e, _) => Center(child: Text('Error: $e')),
+        data: (tick) {
+          final ltp = tick.ltp;
+          final qty = _parseQty();
+          final orderValue = qty == null ? Decimal.zero : ltp * qty;
+          final heldQty = portfolio.holdings
+              .where((h) => h.symbol == _symbol)
+              .fold(Decimal.zero, (a, h) => a + h.qty);
 
-            // Inline validation logic
-            String? qtyError;
-            String? balanceError;
-            final holdingQty = portfolio.holdings
-                .where((h) => h.symbol == _symbol)
-                .fold(Decimal.zero, (a, h) => a + h.qty);
-
-            if (qty != null) {
-              if (_side == OrderSide.buy && orderValue > portfolio.wallet) {
-                balanceError =
-                    'Insufficient balance. Available: ₹${portfolio.wallet.toStringAsFixed(2)}';
-              }
-              if (_side == OrderSide.sell && qty > holdingQty) {
-                balanceError =
-                    'Insufficient holdings. Held: ${holdingQty.toStringAsFixed(0)}';
-              }
+          String? err;
+          if (qty != null) {
+            if (_side == OrderSide.buy && orderValue > portfolio.wallet) {
+              err =
+                  'Insufficient balance. Need ₹${orderValue.toStringAsFixed(2)}';
             }
+            if (_side == OrderSide.sell && qty > heldQty) {
+              err = 'You hold only ${heldQty.toStringAsFixed(0)} units';
+            }
+          }
 
-            return SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // Stock selector (locked if prefilled, else dropdown)
-                  _StockSelector(
-                    symbol: _symbol,
-                    locked: widget.prefillSymbol != null,
-                    onChange: (s) => setState(() => _symbol = s),
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Stock selector
+                if (widget.prefillSymbol != null)
+                  _symbolHeader()
+                else
+                  DropdownButtonFormField<String>(
+                    initialValue: _symbol,
+                    decoration: const InputDecoration(labelText: 'Stock'),
+                    items: kStockSymbols
+                        .map((s) =>
+                            DropdownMenuItem(value: s, child: Text(s)))
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) setState(() => _symbol = v);
+                    },
                   ),
-                  const SizedBox(height: 16),
+                const SizedBox(height: 20),
 
-                  // Side toggle
-                  Center(
-                    child: SegmentedButton<OrderSide>(
-                      segments: const [
-                        ButtonSegment(
-                          value: OrderSide.buy,
-                          label: Text('BUY'),
-                          icon: Icon(Icons.trending_up),
-                        ),
-                        ButtonSegment(
-                          value: OrderSide.sell,
-                          label: Text('SELL'),
-                          icon: Icon(Icons.trending_down),
-                        ),
-                      ],
-                      selected: {_side},
-                      onSelectionChanged: (s) =>
-                          setState(() => _side = s.first),
-                    ),
+                // Buy/Sell toggle
+                _sideToggle(),
+                const SizedBox(height: 20),
+
+                // Live LTP
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.bgElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.divider),
                   ),
-                  const SizedBox(height: 16),
-
-                  // Live LTP card
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('LTP',
-                              style: TextStyle(color: Colors.grey)),
+                          const Text('Live Price',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.textMuted)),
+                          const SizedBox(height: 4),
                           Text(
                             '₹${ltp.toStringAsFixed(2)}',
                             style: const TextStyle(
-                              fontSize: 22,
+                              fontSize: 24,
                               fontWeight: FontWeight.w700,
                               fontFeatures: [FontFeature.tabularFigures()],
                             ),
                           ),
                         ],
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Quantity input
-                  TextField(
-                    controller: _qtyController,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    onChanged: (_) => setState(() => _error = null),
-                    decoration: InputDecoration(
-                      labelText: 'Quantity',
-                      border: const OutlineInputBorder(),
-                      errorText: qtyError,
-                      suffixIcon: (_side == OrderSide.sell &&
-                              holdingQty > Decimal.zero)
-                          ? Padding(
-                              padding: const EdgeInsets.only(right: 12),
-                              child: Center(
-                                widthFactor: 1,
-                                child: Text(
-                                  'Held: ${holdingQty.toStringAsFixed(0)}',
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ),
-                            )
-                          : null,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Projected order value
-                  Card(
-                    color: Theme.of(context).colorScheme.surfaceContainerHighest,
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        children: [
-                          _kvRow(
-                            'Order Value',
-                            '₹${orderValue.toStringAsFixed(2)}',
-                            bold: true,
-                          ),
-                          const Divider(),
-                          _kvRow(
-                            _side == OrderSide.buy
-                                ? 'Available Balance'
-                                : 'Qty Held',
-                            _side == OrderSide.buy
-                                ? '₹${portfolio.wallet.toStringAsFixed(2)}'
-                                : holdingQty.toStringAsFixed(0),
-                          ),
-                        ],
+                      Text(
+                        Fmt.signedPercent(tick.changePct),
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color:
+                              tick.isUp ? AppColors.up : AppColors.down,
+                        ),
                       ),
-                    ),
+                    ],
                   ),
+                ),
+                const SizedBox(height: 16),
 
-                  if (balanceError != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      balanceError,
-                      style: TextStyle(color: Colors.red.shade700),
-                    ),
-                  ],
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      _error!,
-                      style: TextStyle(color: Colors.red.shade700),
-                    ),
-                  ],
-                  const SizedBox(height: 24),
+                // Quantity
+                TextField(
+                  controller: _qty,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  onChanged: (_) => setState(() {}),
+                  decoration: InputDecoration(
+                    labelText: 'Quantity',
+                    suffixText: _side == OrderSide.sell
+                        ? 'Held: ${heldQty.toStringAsFixed(0)}'
+                        : null,
+                  ),
+                ),
+                const SizedBox(height: 16),
 
-                  // Submit button
-                  SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: FilledButton(
-                      onPressed: (_submitting ||
-                              qty == null ||
-                              balanceError != null)
-                          ? null
-                          : () => _submit(ltp, qty),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _side == OrderSide.buy
-                            ? Colors.green.shade700
-                            : Colors.red.shade700,
+                // Summary
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: AppColors.bgElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: AppColors.divider),
+                  ),
+                  child: Column(
+                    children: [
+                      _kv('Order Value', Fmt.money(orderValue), bold: true),
+                      const Divider(height: 20),
+                      _kv(
+                        _side == OrderSide.buy
+                            ? 'Available Balance'
+                            : 'Qty Held',
+                        _side == OrderSide.buy
+                            ? Fmt.money(portfolio.wallet)
+                            : heldQty.toStringAsFixed(0),
                       ),
-                      child: _submitting
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(
-                                  strokeWidth: 2, color: Colors.white),
-                            )
-                          : Text(_side == OrderSide.buy
-                              ? 'BUY $qty x $_symbol'
-                              : 'SELL $qty x $_symbol'),
+                    ],
+                  ),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.downBg,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: AppColors.down.withValues(alpha: 0.4)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.error_outline,
+                            color: AppColors.down, size: 18),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(err,
+                              style:
+                                  const TextStyle(color: AppColors.down)),
+                        ),
+                      ],
                     ),
                   ),
                 ],
-              ),
-            );
-          },
-        ),
+                const SizedBox(height: 24),
+                FilledButton(
+                  onPressed: (qty == null || err != null)
+                      ? null
+                      : () => _submit(qty),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _side == OrderSide.buy
+                        ? AppColors.up
+                        : AppColors.down,
+                  ),
+                  child: Text(_side == OrderSide.buy
+                      ? 'BUY $qty x $_symbol'
+                      : 'SELL $qty x $_symbol'),
+                ),
+              ],
+            ),
+          );
+        },
       ),
     );
   }
 
-  Widget _kvRow(String label, String value, {bool bold = false}) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+  Widget _symbolHeader() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: [
+            AppColors.brand.withValues(alpha: 0.15),
+            AppColors.brandDark.withValues(alpha: 0.05),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.brand.withValues(alpha: 0.3)),
+      ),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: Colors.grey)),
-          Text(
-            value,
-            style: TextStyle(
-              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
+          CircleAvatar(
+            radius: 20,
+            backgroundColor: AppColors.brand,
+            child: Text(_symbol.substring(0, 1),
+                style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white)),
           ),
+          const SizedBox(width: 12),
+          Text(_symbol,
+              style: const TextStyle(
+                  fontSize: 18, fontWeight: FontWeight.w700)),
         ],
       ),
     );
   }
 
-  Future<void> _submit(Decimal ltpSnapshot, Decimal qty) async {
-    setState(() {
-      _submitting = true;
-      _error = null;
-    });
+  Widget _sideToggle() {
+    return Row(
+      children: [
+        Expanded(
+          child: _SideBtn(
+            label: 'BUY',
+            active: _side == OrderSide.buy,
+            color: AppColors.up,
+            onTap: () => setState(() => _side = OrderSide.buy),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _SideBtn(
+            label: 'SELL',
+            active: _side == OrderSide.sell,
+            color: AppColors.down,
+            onTap: () => setState(() => _side = OrderSide.sell),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _kv(String k, String v, {bool bold = false}) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(k,
+            style: const TextStyle(
+                fontSize: 12, color: AppColors.textSecondary)),
+        Text(v,
+            style: TextStyle(
+              fontSize: bold ? 16 : 13,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w600,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            )),
+      ],
+    );
+  }
+
+  Future<void> _submit(Decimal qty) async {
+    final fresh =
+        ref.read(feedProvider).latestPrice(_symbol);
+    if (fresh == null) return;
     try {
       await ref.read(portfolioProvider.notifier).placeOrder(
             symbol: _symbol,
             side: _side,
             qty: qty,
-            price: ltpSnapshot, // snapshot at submit time
+            price: fresh,
           );
       if (!mounted) return;
       Navigator.pushReplacement(
@@ -280,53 +315,56 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
             symbol: _symbol,
             side: _side,
             qty: qty,
-            price: ltpSnapshot,
+            price: fresh,
           ),
         ),
       );
     } catch (e) {
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _submitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e.toString().replaceFirst('Exception: ', '')),
+      ));
     }
   }
 }
 
-class _StockSelector extends StatelessWidget {
-  final String symbol;
-  final bool locked;
-  final ValueChanged<String> onChange;
+class _SideBtn extends StatelessWidget {
+  final String label;
+  final bool active;
+  final Color color;
+  final VoidCallback onTap;
 
-  const _StockSelector({
-    required this.symbol,
-    required this.locked,
-    required this.onChange,
+  const _SideBtn({
+    required this.label,
+    required this.active,
+    required this.color,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    if (locked) {
-      return Card(
-        child: ListTile(
-          title: const Text('Stock', style: TextStyle(fontSize: 12)),
-          subtitle: Text(symbol,
-              style: const TextStyle(
-                  fontSize: 16, fontWeight: FontWeight.w600)),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        decoration: BoxDecoration(
+          color: active ? color : AppColors.bgElevated,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+              color: active ? color : AppColors.divider, width: 1.5),
         ),
-      );
-    }
-    return DropdownButtonFormField<String>(
-      initialValue: symbol,
-      decoration: const InputDecoration(
-        labelText: 'Stock',
-        border: OutlineInputBorder(),
+        child: Center(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.5,
+              color: active ? Colors.white : AppColors.textSecondary,
+            ),
+          ),
+        ),
       ),
-      items: kStockSymbols
-          .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-          .toList(),
-      onChanged: (v) {
-        if (v != null) onChange(v);
-      },
     );
   }
 }
