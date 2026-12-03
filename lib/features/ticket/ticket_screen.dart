@@ -212,8 +212,8 @@ class _TicketScreenState extends ConsumerState<TicketScreen> {
                         : AppColors.down,
                   ),
                   child: Text(_side == OrderSide.buy
-                      ? 'BUY $qty x $_symbol'
-                      : 'SELL $qty x $_symbol'),
+                      ? 'BUY ${qty ?? 0} x $_symbol'
+                      : 'SELL ${qty ?? 0} x $_symbol'),
                 ),
               ],
             ),

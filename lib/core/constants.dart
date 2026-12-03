@@ -1,3 +1,6 @@
+
+const String appName = 'Trading App';
+
 const List<String> kStockSymbols = [
   'RELIANCE', 'TCS', 'INFY', 'HDFCBANK', 'ICICIBANK',
   'SBIN', 'ITC', 'LT', 'BHARTIARTL', 'AXISBANK',

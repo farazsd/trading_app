@@ -35,7 +35,7 @@ class TradingScaffold extends ConsumerWidget {
 
     return Scaffold(
       backgroundColor: AppColors.bg,
-      body: SafeArea(bottom: false, child: body),
+      body: SafeArea(bottom: true, child: body),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
           color: AppColors.bgElevated,
