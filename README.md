@@ -11,10 +11,11 @@ A Flutter trading app with live mock market data, watchlists, buy/sell tickets, 
 
 ## Requirements
 - Flutter **3.41.1** (stable)
-- Dart SDK bundled with Flutter 3.41.1
+- Dart SDK **3.11.0**
 
 ## Run
 
 ```bash
+flutter clean
 flutter pub get
 flutter run
